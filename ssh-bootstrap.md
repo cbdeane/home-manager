@@ -21,10 +21,15 @@ repository files can be decrypted. Keep that backup separate from this
 repository. A future migration can add a hardware-backed or password-manager
 bootstrap mechanism.
 
-SSH connections use the declarative hosts `arturo`, `beelink`, and `ntfy`:
+SSH connections use declarative host aliases:
 
 ```bash
 ssh arturo
 ssh beelink
 ssh ntfy
+ssh ci-runner-0005
+ssh ci-runner-0006
 ```
+
+The CI runner aliases connect as `ops` and also match their full
+`*.pacific.luhono.com` names.

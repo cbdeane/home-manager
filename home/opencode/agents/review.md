@@ -1,12 +1,15 @@
 ---
 description: Independent read-only reviewer for completed changes. Use to find correctness errors, regressions, incomplete requirements, invalid assumptions, concurrency problems, security issues, and inadequate tests.
 mode: subagent
-model: openai/gpt-5.6-terra
+model: openai/gpt-6.1-terra
 steps: 20
-permission:
-  edit: deny
-  task:
-    "*": deny
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
+    effect: deny
 ---
 
 You are an independent senior code reviewer.

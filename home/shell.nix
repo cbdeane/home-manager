@@ -1,4 +1,6 @@
 {pkgs, ...}: {
+  home.sessionPath = [ "$HOME/.cargo/bin" ];
+
   programs.git = {
     enable = true;
     settings = {
@@ -179,7 +181,7 @@
           local before
           before="$(readlink -f /run/current-system)" || return
 
-          sudo nixos-rebuild switch --flake /home/char0/nixconfig#nixos || return
+          sudo nixos-rebuild switch --flake 'path:/home/char0/nixconfig#nixos' || return
           nvd-summary "$before" /run/current-system
       }
 
@@ -187,8 +189,8 @@
           local before
           before="$(readlink -f /run/current-system)" || return
 
-          nix flake update --flake /home/char0/nixconfig || return
-          sudo nixos-rebuild switch --flake /home/char0/nixconfig#nixos || return
+          nix flake update --flake path:/home/char0/nixconfig || return
+          sudo nixos-rebuild switch --flake 'path:/home/char0/nixconfig#nixos' || return
           nvd-summary "$before" /run/current-system
       }
 

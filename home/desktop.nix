@@ -161,6 +161,11 @@ in {
     selection-menu-favorite = false;
   };
 
+  # The system Home Manager service can run before the user's config directory exists.
+  home.activation.ensureDconfDirectory = lib.hm.dag.entryBefore [ "dconfSettings" ] ''
+    ${pkgs.coreutils}/bin/mkdir -p "$HOME/.config/dconf"
+  '';
+
   xdg.mimeApps = {
     enable = true;
 
@@ -432,6 +437,8 @@ in {
     ];
     systemd.enable = true;
   };
+
+  systemd.user.services.ags.Unit.After = [ "wayland-wm@hyprland.desktop.service" ];
 
   home.activation.restartLaunchers = lib.hm.dag.entryAfter ["writeBoundary"] ''
     XDG_RUNTIME_DIR="/run/user/$(${pkgs.coreutils}/bin/id -u)" \

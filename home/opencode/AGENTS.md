@@ -5,9 +5,10 @@
 - Before committing, inspect `git status`, the staged diff, and recent log; stage
   only intended files and never commit secrets. Do not skip hooks or amend unless
   explicitly requested.
-- Make normal feature-branch pushes only with `opencode-git-push`. Never push a
-  protected branch, force-push, delete refs, replace remotes, or bypass this via
-  aliases, shell indirection, API mutation, alternate clients, or other wrappers.
+- Make normal feature-branch pushes to the `luhono` and `private-agent`
+  GitLab.com namespaces only with `opencode-git-push`. Never push a protected
+  branch, force-push, delete refs, replace remotes, or bypass this via aliases,
+  shell indirection, API mutation, alternate clients, or other wrappers.
 - GitLab server-side protected branches, required approvals, and pipelines are
   the atomic enforcement backstop. Shell command rules are defense in depth, not
   authorization to bypass policy through another executable or indirection.

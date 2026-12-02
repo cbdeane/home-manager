@@ -31,6 +31,8 @@ const [scanStatus, setScanStatus] = createState("idle")
 const [deviceActions, setDeviceActions] = createState<Record<string, string>>({})
 const [sortedDevices, setSortedDevices] = createState<Bluetooth.Device[]>([])
 const watchedDevices = new WeakSet<Bluetooth.Device>()
+const watchedAdapters = new WeakSet<Bluetooth.Adapter>()
+let nextDiscoveryAttempt = 0
 const [wifiStatus, setWifiStatus] = createState("idle")
 const [wifiActions, setWifiActions] = createState<Record<string, string>>({})
 const [sortedAccessPoints, setSortedAccessPoints] = createState<Network.AccessPoint[]>([])
@@ -178,7 +180,9 @@ function bluetoothErrorMessage(error: unknown) {
   const message = errorMessage(error)
 
   if (message.includes("br-connection-create-socket")) return "speaker is not accepting a Bluetooth audio connection"
+  if (message.includes("br-connection-page-timeout")) return "device did not respond; make sure it is on and not connected elsewhere"
   if (message.includes("No discovery started")) return "scan already stopped"
+  if (message.includes("InProgress")) return "Bluetooth scan is temporarily busy"
   if (message.includes("AlreadyExists")) return "device is already paired"
   if (message.includes("AuthenticationCanceled")) return "pairing was cancelled"
   if (message.includes("AuthenticationFailed")) return "pairing authentication failed"
@@ -230,13 +234,18 @@ function watchDevice(device: Bluetooth.Device) {
 
 function refreshDeviceList() {
   const list = [...bluetooth.devices].sort(compareDevices)
+  const addresses = new Set(list.map((device) => device.address))
 
   list.forEach(watchDevice)
   setSortedDevices(list)
+  setDeviceActions((actions) => {
+    const next = Object.fromEntries(Object.entries(actions).filter(([address]) => addresses.has(address)))
+    return Object.keys(next).length === Object.keys(actions).length ? actions : next
+  })
 }
 
 function bluezDevicePath(device: Bluetooth.Device) {
-  return `/org/bluez/hci0/dev_${device.address.replace(/:/g, "_")}`
+  return `${device.adapter}/dev_${device.address.replace(/:/g, "_")}`
 }
 
 async function disconnectDevice(device: Bluetooth.Device) {
@@ -356,16 +365,26 @@ function startDiscovery() {
     return
   }
 
+  if (adapter.discovering) {
+    setScanStatus("scanning")
+    return
+  }
+
+  if (GLib.get_monotonic_time() < nextDiscoveryAttempt) {
+    setScanStatus("Bluetooth scan is temporarily busy")
+    return
+  }
+
   try {
     console.log(`Bluetooth discovery starting: discovering=${adapter.discovering}`)
-    registerAgent()
-    adapter.pairable = true
-    adapter.discoverable = true
-    if (!adapter.discovering) adapter.start_discovery()
+    adapter.start_discovery()
     setScanStatus("scanning")
     console.log("Bluetooth discovery started")
   } catch (error) {
     const message = bluetoothErrorMessage(error)
+    if (errorMessage(error).includes("InProgress")) {
+      nextDiscoveryAttempt = GLib.get_monotonic_time() + 30 * GLib.USEC_PER_SEC
+    }
     setScanStatus(`Scan failed: ${message}`)
     console.log(`Bluetooth discovery failed: ${message}`)
   }
@@ -382,6 +401,50 @@ function stopDiscovery() {
     const message = bluetoothErrorMessage(error)
     if (message !== "scan already stopped") console.log(`Bluetooth stop discovery failed: ${message}`)
   }
+}
+
+function watchAdapter(adapter: Bluetooth.Adapter) {
+  if (watchedAdapters.has(adapter)) return
+
+  watchedAdapters.add(adapter)
+  adapter.connect("notify::discovering", () => {
+    if (adapter.discovering) {
+      nextDiscoveryAttempt = 0
+      if (panel?.visible) setScanStatus("scanning")
+    } else if (panel?.visible) setScanStatus("idle")
+  })
+  adapter.connect("notify::powered", () => {
+    nextDiscoveryAttempt = 0
+    if (panel?.visible) setScanStatus(adapter.powered ? "idle" : "Adapter is off")
+  })
+}
+
+function initBluetoothWatcher() {
+  bluetooth.connect("device-added", refreshDeviceList)
+  bluetooth.connect("device-removed", (_bluetooth, device) => {
+    setDeviceAction(device.address, null)
+    refreshDeviceList()
+  })
+  bluetooth.connect("adapter-added", (_bluetooth, adapter) => {
+    nextDiscoveryAttempt = 0
+    watchAdapter(adapter)
+    if (panel?.visible) {
+      refreshDeviceList()
+      startDiscovery()
+    }
+  })
+  bluetooth.connect("adapter-removed", () => {
+    nextDiscoveryAttempt = 0
+    const adapter = currentAdapter()
+
+    if (adapter) watchAdapter(adapter)
+    if (panel?.visible) {
+      setScanStatus(adapter ? adapter.discovering ? "scanning" : adapter.powered ? "idle" : "Adapter is off" : "No adapter found")
+    }
+  })
+
+  const adapter = currentAdapter()
+  if (adapter) watchAdapter(adapter)
 }
 
 function togglePanel() {
@@ -661,6 +724,29 @@ function fileExists(path: string) {
   return GLib.file_test(path, GLib.FileTest.EXISTS)
 }
 
+function powerSupplyPaths(type?: string) {
+  const paths: string[] = []
+  let enumerator: Gio.FileEnumerator | null = null
+
+  try {
+    const directory = Gio.File.new_for_path("/sys/class/power_supply")
+    enumerator = directory.enumerate_children("standard::name", Gio.FileQueryInfoFlags.NONE, null)
+
+    let info = enumerator.next_file(null)
+    while (info) {
+      const path = directory.get_child(info.get_name()).get_path()
+      if (path && (!type || readTextFile(`${path}/type`) === type)) paths.push(path)
+      info = enumerator.next_file(null)
+    }
+  } catch (_error) {
+    // Power supplies are optional, and may appear after AGS starts.
+  } finally {
+    enumerator?.close(null)
+  }
+
+  return paths.sort()
+}
+
 function shellQuote(value: string) {
   return `'${value.replace(/'/g, `'\\''`)}'`
 }
@@ -918,11 +1004,11 @@ function notifyBattery(threshold: number, percentage: number) {
   }
 }
 
-function formatBatteryTimeLeft(acOnline: boolean, status: string) {
+function formatBatteryTimeLeft(batteryPath: string | undefined, acOnline: boolean, status: string) {
   if (acOnline || status !== "Discharging") return ""
 
-  const energyNow = readNumberFile("/sys/class/power_supply/BAT0/energy_now")
-  const powerNow = readNumberFile("/sys/class/power_supply/BAT0/power_now")
+  const energyNow = batteryPath ? readNumberFile(`${batteryPath}/energy_now`) : null
+  const powerNow = batteryPath ? readNumberFile(`${batteryPath}/power_now`) : null
 
   if (!energyNow || !powerNow || energyNow <= 0 || powerNow <= 0) return ""
 
@@ -954,13 +1040,16 @@ function checkBatteryNotifications(percentage: number | null, status: string, ac
 
 function updateSystemStats() {
   const now = GLib.DateTime.new_now_local()
-  const capacity = readNumberFile("/sys/class/power_supply/BAT0/capacity")
-  const status = readTextFile("/sys/class/power_supply/BAT0/status") || "unknown"
-  const acOnline = readNumberFile("/sys/class/power_supply/AC/online") === 1
-  const watts = readNumberFile("/sys/class/power_supply/BAT0/power_now")
+  const batteryPath = powerSupplyPaths("Battery")[0]
+  const capacity = batteryPath ? readNumberFile(`${batteryPath}/capacity`) : null
+  const status = batteryPath ? readTextFile(`${batteryPath}/status`) || "unknown" : "unknown"
+  const acOnline = powerSupplyPaths().some((path) =>
+    readTextFile(`${path}/type`) !== "Battery" && readNumberFile(`${path}/online`) === 1
+  )
+  const watts = batteryPath ? readNumberFile(`${batteryPath}/power_now`) : null
   const cpuPercent = cpuLoadPercent()
   const ram = ramStats()
-  const batteryTime = formatBatteryTimeLeft(acOnline, status)
+  const batteryTime = formatBatteryTimeLeft(batteryPath, acOnline, status)
 
   checkBatteryNotifications(capacity, status, acOnline)
   setSystemStats({
@@ -984,7 +1073,11 @@ function deviceName(device: Bluetooth.Device) {
 }
 
 function deviceStatus(device: Bluetooth.Device) {
-  return device.batteryPercentage >= 0 ? `${device.batteryPercentage}%` : ""
+  return device.batteryPercentage >= 0 ? `${bluetoothBatteryPercent(device.batteryPercentage)}%` : ""
+}
+
+function bluetoothBatteryPercent(battery: number) {
+  return Math.round(battery * 100)
 }
 
 function deviceSortGroup(device: Bluetooth.Device) {
@@ -1802,13 +1895,13 @@ function BluetoothPanel() {
                           >
                             <image
                               name="device-battery-icon"
-                              iconName={createBinding(device, "batteryPercentage").as((battery) => batteryIcon(battery) || "battery-symbolic")}
+                              iconName={createBinding(device, "batteryPercentage").as((battery) => batteryIcon(bluetoothBatteryPercent(battery)) || "battery-symbolic")}
                               pixelSize={13}
-                              visible={createBinding(device, "batteryPercentage").as((battery) => !!batteryIcon(battery))}
+                              visible={createBinding(device, "batteryPercentage").as((battery) => !!batteryIcon(bluetoothBatteryPercent(battery)))}
                             />
                             <label
                               name="device-battery-label"
-                              label={createBinding(device, "batteryPercentage").as((battery) => battery >= 0 ? `${battery}%` : "")}
+                              label={createBinding(device, "batteryPercentage").as((battery) => battery >= 0 ? `${bluetoothBatteryPercent(battery)}%` : "")}
                               halign={Gtk.Align.START}
                             />
                           </box>
@@ -1908,6 +2001,7 @@ app.start({
     app.add_window(WallpaperPanel())
     app.add_window(VolumeOsd())
     app.add_window(NowPlayingToast())
+    initBluetoothWatcher()
     initNowPlayingWatcher()
   },
 })

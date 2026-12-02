@@ -1,6 +1,11 @@
 { pkgs, ... }:
 
 {
+  xdg.configFile."clangd/config.yaml".text = ''
+    CompileFlags:
+      Add: [-isystem, "${pkgs.stdenv.cc.libc.dev}/include"]
+  '';
+
   programs.neovim = {
     enable = true;
     defaultEditor = true;
@@ -101,6 +106,10 @@
       markdownlint-cli
     ];
 
-    initLua = builtins.readFile ./nvim/init.lua;
+    initLua = ''
+      local rust_analyzer_cmd = "${pkgs.rust-analyzer}/bin/rust-analyzer"
+      local clangd_cmd = "${pkgs.clang-tools}/bin/clangd"
+      local cc_cmd = "${pkgs.stdenv.cc}/bin/cc"
+    '' + builtins.readFile ./nvim/init.lua;
   };
 }

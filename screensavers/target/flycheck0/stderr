@@ -1,0 +1,12 @@
+    Checking libc v0.2.189
+    Checking rustix v1.1.4
+    Checking errno v0.3.14
+    Checking parking_lot_core v0.9.12
+    Checking mio v1.2.2
+    Checking signal-hook-registry v1.4.8
+    Checking parking_lot v0.12.5
+    Checking signal-hook v0.3.18
+    Checking signal-hook-mio v0.2.5
+    Checking crossterm v0.29.0
+    Checking ascii-screensaver v0.1.0 (/home/char0/nixconfig/screensavers)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.95s

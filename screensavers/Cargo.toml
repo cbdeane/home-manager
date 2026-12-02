@@ -1,0 +1,18 @@
+[package]
+name = "ascii-screensaver"
+version = "0.1.0"
+edition = "2021"
+description = "ANSI truecolor ascii screensavers"
+authors = []
+license = "MIT"
+
+[[bin]]
+name = "ascii-screensaver"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 2
+lto = false
+
+[dependencies]
+crossterm = "0.29"

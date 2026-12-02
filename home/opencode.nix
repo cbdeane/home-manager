@@ -1,6 +1,7 @@
 { config, inputs, lib, pkgs, ... }:
 let
   mcpPackages = pkgs.callPackage ../pkgs/mcp.nix { };
+  bunInstallDir = "${config.home.homeDirectory}/.cache/.bun";
   codexPluginVersion = "0.1.0";
   codexPluginArchiveSha256 = "5b8edc500d796df448cdbac9686155acd8864abeb713085bff7775573baccbf1";
   codexPluginTreeHash = "sha256-697KyxMBha8vOR/Kkx6jVFa0lofhswhZnmanhVD0IyI=";
@@ -115,21 +116,21 @@ let
     fi
     origin="''${push_urls[0]}"
     case "$origin" in
-      git@gitlab.com:luhono/* | https://gitlab.com/luhono/* | ssh://git@gitlab.com/luhono/*)
-        project="''${origin#*gitlab.com[:/]luhono/}"
-        project="''${project%.git}"
-        ;;
+      git@gitlab.com:*) project="''${origin#git@gitlab.com:}" ;;
+      https://gitlab.com/*) project="''${origin#https://gitlab.com/}" ;;
+      ssh://git@gitlab.com/*) project="''${origin#ssh://git@gitlab.com/}" ;;
       *)
-        echo "origin push URL must be a GitLab.com luhono project" >&2
+        echo "origin push URL must be a GitLab.com luhono or private-agent project" >&2
         exit 1
         ;;
     esac
-    if [[ ! "$project" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$ || "$project" == *"/.."* ]]; then
-      echo "origin push URL does not name a canonical luhono project" >&2
+    project="''${project%.git}"
+    if [[ ! "$project" =~ ^(luhono|private-agent)/[A-Za-z0-9][A-Za-z0-9_.-]*(/[A-Za-z0-9][A-Za-z0-9_.-]*)*$ || "$project" == *"/.."* ]]; then
+      echo "origin push URL does not name a canonical luhono or private-agent project" >&2
       exit 1
     fi
 
-    project_id="$(jq -nr --arg project "luhono/$project" '$project | @uri')"
+    project_id="$(jq -nr --arg project "$project" '$project | @uri')"
     protected_patterns="$(glab api --hostname gitlab.com --paginate "projects/$project_id/protected_branches?per_page=100" | jq -sr '.[][] | .name')"
     while IFS= read -r pattern; do
       # shellcheck disable=SC2053 # GitLab protected-branch names may be globs.
@@ -232,7 +233,7 @@ let
   };
 in {
   home.packages = [
-    inputs.opencode.packages.${pkgs.stdenv.hostPlatform.system}.opencode
+    pkgs.bun
     mcpPackages.kubernetes-mcp-server
     mcpPackages.mcp-proxmox
     memoryGitlab
@@ -240,10 +241,19 @@ in {
     gitlabMerge
   ];
 
+  home.sessionPath = [ "${bunInstallDir}/bin" ];
+
   home.sessionVariables = {
+    BUN_INSTALL = bunInstallDir;
     KUBECONFIG = config.sops.secrets.kubeconfig.path;
     TALOSCONFIG = config.sops.secrets.talosconfig.path;
   };
+
+  # Extend the PATH set by NixOS's 50-systemd-path.conf.
+  xdg.configFile."environment.d/60-opencode.conf".text = ''
+    BUN_INSTALL=${bunInstallDir}
+    PATH=${bunInstallDir}/bin''${PATH:+:}$PATH
+  '';
 
   home.activation.installCodexUsagePlugin = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     target=${lib.escapeShellArg codexPluginPath}
@@ -260,6 +270,8 @@ in {
         echo "refusing to use an unverified Codex plugin directory: $target" >&2
         exit 1
       fi
+    elif ! ${pkgs.glab}/bin/glab auth status --hostname gitlab.com >/dev/null 2>&1; then
+      echo "skipping Codex usage plugin install: glab is not authenticated for gitlab.com" >&2
     else
       tmp="$(${pkgs.coreutils}/bin/mktemp -d "$parent/.install-${codexPluginVersion}.XXXXXX")"
       trap '${pkgs.coreutils}/bin/rm -rf "$tmp"' EXIT
@@ -289,6 +301,15 @@ in {
     fi
   '';
 
+  # Leave the global package unpinned so `opencode upgrade` can manage updates.
+  home.activation.installOpenCode = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+    export BUN_INSTALL=${lib.escapeShellArg bunInstallDir}
+    if ! "$BUN_INSTALL/bin/opencode" --version >/dev/null 2>&1; then
+      run ${pkgs.bun}/bin/bun install -g --trust @opencode/cli
+      run "$BUN_INSTALL/bin/opencode" --version
+    fi
+  '';
+
   sops = {
     age.keyFile = "${config.home.homeDirectory}/.config/sops/age/keys.txt";
     secrets = {
@@ -315,116 +336,363 @@ in {
       force = true;
       text = builtins.toJSON {
         "$schema" = "https://opencode.ai/config.json";
-        autoupdate = false;
+        update = "notify";
         default_agent = "build";
-        small_model = "openai/gpt-5.6-luna";
-        enabled_providers = [ "openai" ];
-        plugin = [ "@mohak34/opencode-notifier@0.2.8" ];
-        permission.bash = {
-          "*" = "allow";
-          "*git push*" = "deny";
-          "*git* push*" = "deny";
-          "*git reset*" = "deny";
-          "*git* reset*" = "deny";
-          "*git rebase*" = "deny";
-          "*git* rebase*" = "deny";
-          "*git commit*--amend*" = "deny";
-          "*git* commit*--amend*" = "deny";
-          "*git commit*--no-verify*" = "deny";
-          "*git* commit*--no-verify*" = "deny";
-          "*git commit -n*" = "deny";
-          "*git merge*--no-verify*" = "deny";
-          "*git *--no-verify*" = "deny";
-          "*core.hooksPath*" = "deny";
-          "*git branch -[dD]*" = "deny";
-          "*git branch --delete*" = "deny";
-          "*git branch --force*" = "deny";
-          "*git tag -d*" = "deny";
-          "*git tag --delete*" = "deny";
-          "*git remote remove*" = "deny";
-          "*git remote set-url*" = "deny";
-          "*git* remote add*" = "deny";
-          "*git* remote rename*" = "deny";
-          "*git* remote set-branches*" = "deny";
-          "*git* remote set-head*" = "deny";
-          "*git* config*remote.*" = "deny";
-          "*git* config*url.*" = "deny";
-          "*git update-ref*" = "deny";
-          "*git filter-*" = "deny";
-          "*git reflog expire*" = "deny";
-          "*git gc *--prune*" = "deny";
-          "*git clean*" = "deny";
-          "*git stash clear*" = "deny";
-          "*git stash drop*" = "deny";
-          "bash -c *" = "deny";
-          "sh -c *" = "deny";
-          "zsh -c *" = "deny";
-          "eval *" = "deny";
-          "*glab* mr merge*" = "deny";
-          "*glab* api*" = "deny";
-          "opencode-git-push" = "allow";
-          "*opencode-gitlab-merge*" = "ask";
-          "opencode-gitlab-merge *" = "ask";
-        };
-        agent = {
+        model = "openai/gpt-6.2-sol";
+        policies = [
+          {
+            action = "provider.use";
+            resource = "*";
+            effect = "deny";
+          }
+          {
+            action = "provider.use";
+            resource = "openai";
+            effect = "allow";
+          }
+        ];
+        permissions = [
+          {
+            action = "shell";
+            resource = "*";
+            effect = "allow";
+          }
+          {
+            action = "shell";
+            resource = "*git push*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* push*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git reset*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* reset*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git rebase*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* rebase*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git commit*--amend*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* commit*--amend*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git commit*--no-verify*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* commit*--no-verify*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git commit -n*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git merge*--no-verify*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git *--no-verify*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*core.hooksPath*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git branch -[dD]*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git branch --delete*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git branch --force*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git tag -d*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git tag --delete*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git remote remove*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git remote set-url*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* remote add*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* remote rename*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* remote set-branches*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* remote set-head*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* config*remote.*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git* config*url.*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git update-ref*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git filter-*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git reflog expire*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git gc *--prune*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git clean*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git stash clear*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*git stash drop*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "bash -c *";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "sh -c *";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "zsh -c *";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "eval *";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*glab* mr merge*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "*glab* api*";
+            effect = "deny";
+          }
+          {
+            action = "proxmox_*";
+            resource = "*";
+            effect = "deny";
+          }
+          {
+            action = "shell";
+            resource = "opencode-git-push";
+            effect = "allow";
+          }
+          {
+            action = "shell";
+            resource = "*opencode-gitlab-merge*";
+            effect = "ask";
+          }
+          {
+            action = "shell";
+            resource = "opencode-gitlab-merge *";
+            effect = "ask";
+          }
+        ];
+        agents = {
+          plan.model = "openai/gpt-6.2-sol";
+          general.model = "openai/gpt-6.1-terra";
+          explore.model = "openai/gpt-6.2-astra-fast";
+          compaction.model = "openai/gpt-6.2-sol";
+          summary.model = "openai/gpt-6.2-astra-fast";
           build = {
-            model = "openai/gpt-5.6-sol";
-            permission.task = {
-              "*" = "deny";
-              engineer = "allow";
-              investigate = "allow";
-              memory = "allow";
-              review = "allow";
-              scout = "allow";
-            };
-            tools."proxmox_*" = true;
-            permission."proxmox_*" = "ask";
+            model = "openai/gpt-6.2-sol";
+            permissions = [
+              {
+                action = "subagent";
+                resource = "*";
+                effect = "deny";
+              }
+              {
+                action = "subagent";
+                resource = "engineer";
+                effect = "allow";
+              }
+              {
+                action = "subagent";
+                resource = "investigate";
+                effect = "allow";
+              }
+              {
+                action = "subagent";
+                resource = "memory";
+                effect = "allow";
+              }
+              {
+                action = "subagent";
+                resource = "review";
+                effect = "allow";
+              }
+              {
+                action = "subagent";
+                resource = "scout";
+                effect = "allow";
+              }
+              {
+                action = "proxmox_*";
+                resource = "*";
+                effect = "ask";
+              }
+            ];
           };
           engineer = {
-            tools."proxmox_*" = true;
-            permission."proxmox_*" = "ask";
+            model = "openai/gpt-6.2-sol";
+            permissions = [
+              {
+                action = "proxmox_*";
+                resource = "*";
+                effect = "ask";
+              }
+            ];
+          };
+          investigate.model = "openai/gpt-6.1-terra";
+          review.model = "openai/gpt-6.1-terra";
+          title = {
+            model = "openai/gpt-6.2-astra-fast";
           };
         };
         mcp = {
-          kubernetes = {
-            type = "local";
-            command = [ "${mcpPackages.kubernetes-mcp-server}/bin/kubernetes-mcp-server" "--read-only" "--kubeconfig" config.sops.secrets.kubeconfig.path ];
-            enabled = true;
-          };
-          proxmox = {
-            type = "local";
-            command = [ "${mcpPackages.mcp-proxmox}/bin/mcp-proxmox" ];
-            enabled = true;
-            environment = {
-              PROXMOX_HOST = "proxmox0002.pacific.luhono.com";
-              PROXMOX_PORT = "8006";
-              PROXMOX_USER = "root@pam";
-              PROXMOX_TOKEN_NAME = "tofu";
-              PROXMOX_TOKEN_VALUE = "{file:${config.sops.secrets.proxmox-token.path}}";
-              PROXMOX_ALLOW_ELEVATED = "true";
-              PROXMOX_VERIFY_TLS = "false";
+          servers = {
+            kubernetes = {
+              type = "local";
+              command = [ "${mcpPackages.kubernetes-mcp-server}/bin/kubernetes-mcp-server" "--read-only" "--kubeconfig" config.sops.secrets.kubeconfig.path ];
+              enabled = true;
+            };
+            proxmox = {
+              type = "local";
+              command = [ "${mcpPackages.mcp-proxmox}/bin/mcp-proxmox" ];
+              enabled = true;
+              environment = {
+                PROXMOX_HOST = "proxmox0002.pacific.luhono.com";
+                PROXMOX_PORT = "8006";
+                PROXMOX_USER = "root@pam";
+                PROXMOX_TOKEN_NAME = "tofu";
+                PROXMOX_TOKEN_VALUE = "{file:${config.sops.secrets.proxmox-token.path}}";
+                PROXMOX_ALLOW_ELEVATED = "true";
+                PROXMOX_VERIFY_TLS = "false";
+              };
             };
           };
         };
-        tools."proxmox_*" = false;
       };
     };
-    ".config/opencode/tui.json" = {
+    ".config/opencode/cli.json" = {
       force = true;
       text = builtins.toJSON {
-        "$schema" = "https://opencode.ai/tui.json";
-        plugin = [ "${codexPluginPath}/dist/tui.js" ];
+        "$schema" = "https://opencode.ai/v2/cli.json";
+        theme.name = "dracula";
+        plugins = [
+          "${codexPluginPath}/dist/tui.js"
+          "@mohak34/opencode-notifier@latest"
+          "-opencode.notifications"
+        ];
+        diffs.wrap = "word";
+        session = {
+          sidebar = "auto";
+          scrollbar = false;
+          thinking = "hide";
+        };
+        animations = true;
       };
-    };
-    ".config/opencode/AGENTS.md" = {
-      force = true;
-      source = ./opencode/AGENTS.md;
     };
     ".config/opencode/opencode-notifier.json" = {
       force = true;
       text = builtins.toJSON {
         sound = false;
       };
+    };
+    ".config/opencode/AGENTS.md" = {
+      force = true;
+      source = ./opencode/AGENTS.md;
     };
     ".config/opencode/agents/engineer.md" = {
       force = true;

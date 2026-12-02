@@ -1,12 +1,15 @@
 ---
 description: Deep read-only investigator for difficult bugs, unfamiliar architecture, concurrency, persistence, state flow, complex control flow, and questions requiring substantial repository exploration before a decision.
 mode: subagent
-model: openai/gpt-5.6-terra
+model: openai/gpt-6.1-terra
 steps: 30
-permission:
-  edit: deny
-  task:
-    "*": deny
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
+    effect: deny
 ---
 
 You are a senior software investigator.

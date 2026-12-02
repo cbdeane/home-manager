@@ -4,25 +4,41 @@
 {
   config,
   pkgs,
+  primaryUser,
   ...
-}: let
-  elegantSddm = (pkgs.elegant-sddm.override {
-    themeConfig.General.background = "sddm-finlandaurora.jpg";
-  }).overrideAttrs (old: {
-    postInstall = (old.postInstall or "") + ''
-      cp ${./assets/sddm-finlandaurora.jpg} $out/share/sddm/themes/Elegant/sddm-finlandaurora.jpg
-      substituteInPlace $out/share/sddm/themes/Elegant/Main.qml \
-        --replace-fail 'anchors.topMargin: parent.height / 5' \
-          'anchors.topMargin: parent.height * 0.32'
-      substituteInPlace $out/share/sddm/themes/Elegant/UserAvatar.qml \
-        --replace-fail 'ctx.lineWidth = 6' 'ctx.lineWidth = 0'
-    '';
-  });
-  sddmUserIcon = pkgs.runCommand "sddm-user-icon" {} ''
+}:
+let
+  elegantSddm =
+    pkgs.elegant-sddm.overrideAttrs
+      (old: {
+        postInstall = (old.postInstall or "") + ''
+          cp ${./assets/sddm-finlandaurora.jpg} $out/share/sddm/themes/Elegant/sddm-finlandaurora.jpg
+          substituteInPlace $out/share/sddm/themes/Elegant/theme.conf \
+            --replace-fail 'background=background.jpg' 'background=sddm-finlandaurora.jpg'
+          substituteInPlace $out/share/sddm/themes/Elegant/Main.qml \
+            --replace-fail 'anchors.topMargin: parent.height / 5' \
+              'anchors.topMargin: parent.height * 0.32'
+          substituteInPlace $out/share/sddm/themes/Elegant/UserAvatar.qml \
+            --replace-fail 'ctx.lineWidth = 6' 'ctx.lineWidth = 0'
+          substituteInPlace $out/share/sddm/themes/Elegant/LoginFrame.qml \
+            --replace-fail 'property string userName: userModel.lastUser' \
+              'property string userName: "${primaryUser}"' \
+            --replace-fail 'id: userIconRec' \
+              $'id: userIconRec\n            enabled: false' \
+            --replace-fail 'sddm.login(userNameText.text, passwdInput.text, sessionIndex)' \
+              'sddm.login("${primaryUser}", passwdInput.text, sessionIndex)'
+          substituteInPlace $out/share/sddm/themes/Elegant/Main.qml \
+            --replace-fail 'visible: userFrame.isMultipleUsers()' 'visible: false'
+          substituteInPlace $out/share/sddm/themes/Elegant/UserFrame.qml \
+            --replace-fail 'if (name === userModel.lastUser)' 'if (name === "${primaryUser}")'
+        '';
+      });
+  sddmUserIcon = pkgs.runCommand "sddm-user-icon" { } ''
     mkdir -p $out/share/sddm/faces
-    cp ${./assets/sddm-fastfetch-avatar.png} $out/share/sddm/faces/char0.face.icon
+    cp ${./assets/sddm-fastfetch-avatar.png} $out/share/sddm/faces/${primaryUser}.face.icon
   '';
-in {
+in
+{
   imports = [
     # Include the results of the hardware scan.
     ./hardware-configuration.nix
@@ -40,6 +56,22 @@ in {
   # networking.wireless.enable = true;  # Enables wireless support via wpa_supplicant.
 
   networking.hosts = {
+    "10.0.10.13" = [
+      "proxmox0001.pacific.luhono.com"
+      "proxmox0001"
+    ];
+    "10.0.10.14" = [
+      "proxmox0002.pacific.luhono.com"
+      "proxmox0002"
+    ];
+    "10.0.10.15" = [
+      "proxmox0003.pacific.luhono.com"
+      "proxmox0003"
+    ];
+    "10.0.10.16" = [
+      "proxmox0004.pacific.luhono.com"
+      "proxmox0004"
+    ];
     "10.0.50.21" = [ "arturo" ];
     "10.0.10.33" = [ "ntfy" ];
     "192.168.1.109" = [ "beelink" ];
@@ -48,12 +80,72 @@ in {
   # Enable networking
   networking.networkmanager.enable = true;
 
-  # Enable Tailscale mesh VPN
-  services.tailscale = {
-    enable = true;
-    openFirewall = true;
-    useRoutingFeatures = "client";
+  services.logind.settings.Login = {
+    HandleLidSwitch = "suspend";
+    HandleLidSwitchExternalPower = "ignore";
   };
+
+  services.resolved.enable = true;
+
+  sops = {
+    age.keyFile = "/home/${primaryUser}/.config/sops/age/keys.txt";
+    useSystemdActivation = true;
+    secrets.luhono-wireguard = {
+      sopsFile = ./encrypted/luhono-wireguard.conf.enc;
+      format = "binary";
+      mode = "0400";
+      restartUnits = [ "wg-quick-luhono.service" ];
+    };
+    secrets.rex-netrc = {
+      sopsFile = ./encrypted/rex-netrc.enc;
+      format = "binary";
+      mode = "0400";
+      restartUnits = [ "nix-daemon.service" ];
+    };
+  };
+
+  networking.wg-quick.interfaces.luhono.configFile = config.sops.secrets.luhono-wireguard.path;
+
+  systemd.services."wg-quick-luhono" = {
+    requires = [
+      "sops-install-secrets.service"
+      "systemd-resolved.service"
+    ];
+    after = [
+      "sops-install-secrets.service"
+      "systemd-resolved.service"
+    ];
+  };
+
+  systemd.services.home-network-routes = {
+    description = "Route home VLANs outside the luhono WireGuard tunnel";
+    wantedBy = [ "multi-user.target" ];
+    after = [
+      "NetworkManager-wait-online.service"
+      "wg-quick-luhono.service"
+    ];
+    wants = [ "NetworkManager-wait-online.service" ];
+    path = [ pkgs.iproute2 ];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    script = ''
+      if ip route get 10.0.111.1 | grep -q 'dev wlp192s0'; then
+        for subnet in 10.0.99.0/24 10.0.77.0/24 10.0.66.0/24; do
+          ip route replace "$subnet" via 10.0.111.1 dev wlp192s0
+        done
+      fi
+    '';
+    preStop = ''
+      for subnet in 10.0.99.0/24 10.0.77.0/24 10.0.66.0/24; do
+        ip route del "$subnet" via 10.0.111.1 dev wlp192s0 2>/dev/null || true
+      done
+    '';
+  };
+
+  # WireGuard replaces Tailscale for remote access to the private networks.
+  services.tailscale.enable = false;
 
   # Enable bluetooth
   hardware.bluetooth = {
@@ -61,14 +153,55 @@ in {
     powerOnBoot = true;
   };
 
+  services.pcscd.enable = true;
+
   # Firmware update support via fwupdmgr/LVFS.
   services.fwupd.enable = true;
+
+  # Start cooling earlier on AC power while retaining a quieter battery curve.
+  hardware.fw-fanctrl = {
+    enable = true;
+    config = {
+      defaultStrategy = "cool-balanced";
+      strategyOnDischarging = "lazy";
+      strategies."cool-balanced" = {
+        fanSpeedUpdateFrequency = 2;
+        movingAverageInterval = 5;
+        speedCurve = [
+          {
+            temp = 0;
+            speed = 20;
+          }
+          {
+            temp = 40;
+            speed = 25;
+          }
+          {
+            temp = 50;
+            speed = 40;
+          }
+          {
+            temp = 60;
+            speed = 60;
+          }
+          {
+            temp = 70;
+            speed = 80;
+          }
+          {
+            temp = 78;
+            speed = 100;
+          }
+        ];
+      };
+    };
+  };
 
   # Periodic SSD/NVMe trim.
   services.fstrim.enable = true;
 
   # Set your time zone.
-  time.timeZone = "Pacific/Honolulu";
+  time.timeZone = "America/New_York";
 
   # Select internationalisation properties.
   i18n.defaultLocale = "en_US.UTF-8";
@@ -92,10 +225,14 @@ in {
   };
 
   # Define a user account. Don't forget to set a password with ‘passwd’.
-  users.users."char0" = {
+  users.users.${primaryUser} = {
     isNormalUser = true;
     description = "Charles Deane";
-    extraGroups = ["networkmanager" "wheel" "docker"];
+    extraGroups = [
+      "networkmanager"
+      "wheel"
+      "docker"
+    ];
   };
 
   # Allow unfree packages
@@ -106,6 +243,7 @@ in {
     "nix-command"
     "flakes"
   ];
+  nix.settings.netrc-file = config.sops.secrets.rex-netrc.path;
 
   nix.gc = {
     automatic = true;
@@ -152,6 +290,16 @@ in {
     ensureDefaultPrinter = "HP_M283fdw";
   };
 
+  systemd.services.ensure-printers = {
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.StartLimitIntervalSec = 0;
+    serviceConfig = {
+      Restart = "on-failure";
+      RestartSec = "15s";
+    };
+  };
+
   # Removable drive support
   services.udisks2.enable = true;
   services.gvfs.enable = true;
@@ -176,7 +324,12 @@ in {
     wget
 
     # Storage utilities
+    iotop
+    lm_sensors
     nfs-utils
+    nvme-cli
+    smartmontools
+    sysstat
 
     # System authentication and archives
     gnupg
@@ -211,7 +364,7 @@ in {
       enable = true;
 
       defaultFonts = {
-        monospace = ["Hack"];
+        monospace = [ "Hack" ];
       };
     };
   };
@@ -238,8 +391,14 @@ in {
     enable = true;
     wayland.enable = true;
     theme = "Elegant";
-    extraPackages = [pkgs.kdePackages.qt5compat];
+    extraPackages = [ pkgs.kdePackages.qt5compat ];
+    settings.General.GreeterEnvironment = "QML_DISABLE_DISK_CACHE=1";
   };
+
+  systemd.tmpfiles.rules = [
+    "D /var/lib/sddm/.cache 0700 sddm sddm -"
+  ];
+  services.displayManager.defaultSession = "hyprland-uwsm";
 
   # XDG Portal
   xdg.portal = {

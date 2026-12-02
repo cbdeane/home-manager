@@ -1,24 +1,7 @@
 { pkgs, ... }:
 
 let
-  screensaverBin = pkgs.writeShellApplication {
-    name = "ascii-screensaver-bin";
-    runtimeInputs = [ pkgs.coreutils ];
-    text = ''
-      for candidate in \
-        "$HOME/dev/screensavers/result/bin/ascii-screensaver" \
-        "$HOME/dev/screensavers/target/release/ascii-screensaver" \
-        "$HOME/dev/screensavers/target/debug/ascii-screensaver"; do
-        if [ -x "$candidate" ]; then
-          printf '%s\n' "$candidate"
-          exit 0
-        fi
-      done
-
-      printf 'ascii-screensaver binary not found; build ~/dev/screensavers first\n' >&2
-      exit 1
-    '';
-  };
+  asciiScreensaver = pkgs.callPackage ../pkgs/ascii-screensaver.nix { };
 
   startScreensaver = pkgs.writeShellApplication {
     name = "ascii-screensaver-start";
@@ -42,8 +25,6 @@ let
         fi
       fi
 
-      screensaver="$(${screensaverBin}/bin/ascii-screensaver-bin)"
-
       if hyprctl clients -j 2>/dev/null | jq -e '
         any(.[];
           (.class != "ascii-screensaver") and
@@ -64,7 +45,7 @@ let
         --window-decoration=false \
         --background-opacity=1 \
         --font-size=14 \
-        -e "$screensaver" run \
+        -e ${asciiScreensaver}/bin/ascii-screensaver run \
         >"$logfile" 2>&1 &
 
       printf '%s\n' "$!" > "$pidfile"
@@ -119,9 +100,7 @@ let
       config="$runtime_dir/ascii-screensaver-hypridle.conf"
       idle_seconds=300
 
-      if screensaver="$(${screensaverBin}/bin/ascii-screensaver-bin 2>/dev/null)"; then
-        idle_seconds="$($screensaver current --json 2>/dev/null | jq -r '.idle_seconds // 300')"
-      fi
+      idle_seconds="$(${asciiScreensaver}/bin/ascii-screensaver current --json 2>/dev/null | jq -r '.idle_seconds // 300')"
 
       case "$idle_seconds" in
         ""|*[!0-9]*) idle_seconds=300 ;;
@@ -156,7 +135,7 @@ in
 
 {
   home.packages = [
-    screensaverBin
+    asciiScreensaver
     startScreensaver
     stopScreensaver
   ];
@@ -172,6 +151,29 @@ in
       ExecStart = "${hypridleScreensaver}/bin/ascii-screensaver-hypridle";
       Restart = "on-failure";
       RestartSec = 5;
+    };
+
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
+
+  systemd.user.services.ascii-screensaver-config-reload = {
+    Unit.Description = "Reload ASCII screensaver idle settings";
+
+    Service = {
+      Type = "oneshot";
+      ExecStart = "${pkgs.systemd}/bin/systemctl --user try-restart ascii-screensaver-hypridle.service";
+    };
+  };
+
+  systemd.user.paths.ascii-screensaver-config = {
+    Unit = {
+      Description = "Watch ASCII screensaver settings";
+      PartOf = [ "graphical-session.target" ];
+    };
+
+    Path = {
+      PathChanged = "%h/.config/ascii-screensaver/config.toml";
+      Unit = "ascii-screensaver-config-reload.service";
     };
 
     Install.WantedBy = [ "graphical-session.target" ];

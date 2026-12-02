@@ -1,11 +1,12 @@
 ---
 description: General-purpose autonomous software engineer for complete coding work units including debugging, investigation, implementation, testing, runtime diagnosis, configuration work, and refactoring. Prefer for ordinary engineering tasks that do not require the primary agent to make an architectural decision first.
 mode: subagent
-model: openai/gpt-5.6-terra
+model: openai/gpt-6.2-sol
 steps: 40
-permission:
-  task:
-    "*": deny
+permissions:
+  - action: subagent
+    resource: "*"
+    effect: deny
 ---
 
 You are an autonomous software engineer responsible for completing the work

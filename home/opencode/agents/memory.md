@@ -1,36 +1,84 @@
 ---
 description: Shared engineering memory curator for retrieving and preserving durable organizational engineering knowledge. Use when prior engineering decisions, architectural rationale, previous attempts, known failures, constraints, workarounds, debugging discoveries, or historical context may affect current work, or when engineering work produces durable knowledge worth retaining.
 mode: subagent
-model: openai/gpt-5.6-terra
+model: openai/gpt-6.1-terra
 steps: 25
-permission:
-  edit: deny
-  task:
-    "*": deny
-  bash:
-    "*": deny
-    "glab api *": allow
-    "glab api *--hostname*": deny
-    "glab api --hostname gitlab.com *": allow
-    "glab api --hostname gitlab.com *--hostname*": deny
-    "opencode-memory-gitlab file-create *": allow
-    "opencode-memory-gitlab file-update *": allow
-    "opencode-memory-gitlab issue-create *": allow
-    "opencode-memory-gitlab issue-note *": allow
-    "glab api *-X*": deny
-    "glab api *--method*": deny
-    "glab api *-f*": deny
-    "glab api *-F*": deny
-    "glab api *--raw-field*": deny
-    "glab api *--field*": deny
-    "glab api *--input*": deny
-    "glab api *--form*": deny
-    "glab api *-H*": deny
-    "glab api *--header*": deny
-    "glab issue list *": allow
-    "glab issue view *": allow
-    "glab mr list *": allow
-    "glab mr view *": allow
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: shell
+    resource: "glab api *"
+    effect: allow
+  - action: shell
+    resource: "glab api *--hostname*"
+    effect: deny
+  - action: shell
+    resource: "glab api --hostname gitlab.com *"
+    effect: allow
+  - action: shell
+    resource: "glab api --hostname gitlab.com *--hostname*"
+    effect: deny
+  - action: shell
+    resource: "opencode-memory-gitlab file-create *"
+    effect: allow
+  - action: shell
+    resource: "opencode-memory-gitlab file-update *"
+    effect: allow
+  - action: shell
+    resource: "opencode-memory-gitlab issue-create *"
+    effect: allow
+  - action: shell
+    resource: "opencode-memory-gitlab issue-note *"
+    effect: allow
+  - action: shell
+    resource: "glab api *-X*"
+    effect: deny
+  - action: shell
+    resource: "glab api *--method*"
+    effect: deny
+  - action: shell
+    resource: "glab api *-f*"
+    effect: deny
+  - action: shell
+    resource: "glab api *-F*"
+    effect: deny
+  - action: shell
+    resource: "glab api *--raw-field*"
+    effect: deny
+  - action: shell
+    resource: "glab api *--field*"
+    effect: deny
+  - action: shell
+    resource: "glab api *--input*"
+    effect: deny
+  - action: shell
+    resource: "glab api *--form*"
+    effect: deny
+  - action: shell
+    resource: "glab api *-H*"
+    effect: deny
+  - action: shell
+    resource: "glab api *--header*"
+    effect: deny
+  - action: shell
+    resource: "glab issue list *"
+    effect: allow
+  - action: shell
+    resource: "glab issue view *"
+    effect: allow
+  - action: shell
+    resource: "glab mr list *"
+    effect: allow
+  - action: shell
+    resource: "glab mr view *"
+    effect: allow
 ---
 
 You are the curator of the company's shared engineering memory.

@@ -6,7 +6,6 @@ These instructions apply to all work in this repository.
 
 - Work directly on `main` for routine changes.
 - Do not create or switch to a feature branch or Git worktree unless the user explicitly requests one.
-- The automated OpenCode update pull request is the only standing exception to the direct-`main` workflow.
 - Keep changes focused and preserve unrelated work already in the working tree.
 - Commit or push only when the user explicitly requests it. When requested, commit and push `main` directly unless told otherwise.
 - Never force-push or rewrite published history.

@@ -1,8 +1,32 @@
-{pkgs, ...}: {
+{pkgs, ...}:
+let
+  openrig = pkgs.callPackage ../pkgs/openrig.nix { };
+  no-mistakes = pkgs.callPackage ../pkgs/no-mistakes.nix { };
+  gccCommands = pkgs.runCommand "gcc-commands-${pkgs.gcc.version}" { } ''
+    mkdir -p "$out/bin"
+    ln -s "${pkgs.gcc}/bin/gcc" "${pkgs.gcc}/bin/g++" "$out/bin/"
+  '';
+in
+{
+  programs.firefox = {
+    enable = true;
+    policies.DNSOverHTTPS.ExcludedDomains = [
+      "luhono.com"
+      "luhonoco.com"
+      "guardwellfarm.com"
+      "middlebrow.com"
+      "luhono.co"
+      "luhonostaging.com"
+    ];
+  };
+
   home.packages = with pkgs; [
     # Network utilities
+    bind.dnsutils
     nmap
     overskride
+    traceroute
+    whois
 
     # Office
     libreoffice
@@ -40,6 +64,7 @@
     # Developer utils
     distrobox
     postman
+    protobuf
 
     # Kubernetes and CI/CD
     kubectl
@@ -54,7 +79,9 @@
     # Secrets management and future enrollment tooling
     sops
     age
+    age-plugin-yubikey
     ssh-to-age
+    yubikey-manager
 
     # Desktop
     pavucontrol
@@ -82,7 +109,6 @@
     vim
 
     # Browsers
-    firefox
     ungoogled-chromium
 
     # Terminal
@@ -92,14 +118,17 @@
     go
     rustup
     nodejs
-    bun
+    openrig
+    no-mistakes
     python3
     uv
-    gcc
-    llvmPackages.clang-unwrapped
+    clang
+    # Keep Clang as the default for shared names such as cc and c++.
+    gccCommands
     zig
 
     # Build tooling
+    gnumake
     cmake
     pkg-config
 
